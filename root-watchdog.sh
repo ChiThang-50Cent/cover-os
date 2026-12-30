@@ -1,13 +1,14 @@
 #!/system/bin/sh
-# Independent Magisk service.d watchdog; heartbeat uses elapsedRealtime seconds.
+# Independent Magisk service.d watchdog. The app rewrites its heartbeat every 5 s awake.
+# Health is counted in polls, never clock time: neither sleep nor the app advances in suspend.
 set -u
 SCRIPT=/data/adb/service.d/cover-launcher.sh
 STATE=/data/adb/cover-launcher
 PKG=dev.vmn.coverlauncher
 HEARTBEAT=/data/user/0/$PKG/files/heartbeat
 POLL=5
-STALE=30
-BACKOFF=30
+# Polls without a new heartbeat before recovery, and polls of grace after one (30 s awake).
+MISSED_LIMIT=6
 
 watchdog_pid() {
     pid=
@@ -59,11 +60,6 @@ status() {
     mv -f "$STATE/watchdog.status.tmp" "$STATE/watchdog.status"
 }
 
-uptime_seconds() {
-    read -r now unused < /proc/uptime
-    now=${now%%.*}
-}
-
 app_pids() {
     pids=
     for candidate in $(pidof "$PKG" 2>/dev/null); do
@@ -75,35 +71,47 @@ app_pids() {
 
 status waiting_for_unlock 'reason=boot_or_credential_storage'
 while [ "$(getprop sys.boot_completed)" != 1 ] ||
-        [ "$(/system/bin/timeout 5 am get-started-user-state 0 2>/dev/null)" != RUNNING_UNLOCKED ]; do
+        [ "$(/system/bin/timeout 5 cmd activity get-started-user-state 0 2>/dev/null)" != RUNNING_UNLOCKED ]; do
     sleep "$POLL" 9>&- &
     wait $! || true
 done
 log 'Boot and credential storage ready'
-last_start=0
+# A restarted daemon has missed nothing yet, so a running app gets the full window.
+last_hb=
+missed=0
+polls_since_start=$MISSED_LIMIT
 while true; do
-    uptime_seconds
+    polls_since_start=$((polls_since_start + 1))
     app_pids
     hb=
     [ -r "$HEARTBEAT" ] && read -r hb < "$HEARTBEAT"
-    age=-1
-    case "$hb" in ''|*[!0-9]*) ;; *) age=$((now - hb)) ;; esac
-    if [ -n "$pids" ] && [ "$age" -ge 0 ] && [ "$age" -le "$STALE" ]; then
-        status healthy "app_pids=$pids heartbeat_age=$age"
-    elif [ "$last_start" -ne 0 ] && [ $((now - last_start)) -lt "$BACKOFF" ]; then
-        status starting "app_pids=$pids heartbeat_age=$age"
+    # Compared as text: the value may jump after suspend and exceed 32-bit arithmetic.
+    if [ -n "$hb" ] && [ "$hb" != "$last_hb" ]; then
+        last_hb=$hb
+        missed=0
     else
-        log "Recovering: app_pids=$pids heartbeat_age=$age"
-        status recovering "app_pids=$pids heartbeat_age=$age"
+        missed=$((missed + 1))
+    fi
+    grace=
+    [ "$polls_since_start" -le "$MISSED_LIMIT" ] && grace=1
+    if [ -n "$grace" ] && { [ -z "$pids" ] || [ -z "$last_hb" ]; }; then
+        status starting "app_pids=$pids missed_polls=$missed"
+    elif [ -n "$pids" ] && [ "$missed" -lt "$MISSED_LIMIT" ]; then
+        status healthy "app_pids=$pids missed_polls=$missed"
+    else
+        log "Recovering: app_pids=$pids missed_polls=$missed"
+        status recovering "app_pids=$pids missed_polls=$missed"
         # SIGKILL works even for SIGSTOP or an unresponsive main/worker thread.
         for candidate in $pids; do kill -KILL "$candidate" 2>/dev/null || true; done
-        /system/bin/timeout 5 am force-stop --user 0 "$PKG" >/dev/null 2>&1 || true
+        /system/bin/timeout 5 cmd activity force-stop --user 0 "$PKG" >/dev/null 2>&1 || true
         rm -f "$HEARTBEAT"
-        if ! /system/bin/timeout 10 am start-foreground-service --user 0 -n "$PKG/.CoverService" >> "$STATE/watchdog.log" 2>&1; then
-            log 'Foreground service start failed; will retry after backoff'
-        fi
-        uptime_seconds
-        last_start=$now
+        # Not `am`: it is a wrapper whose `cmd` child would outlive timeout and hold this pipe open.
+        # system_server may not receive a /data/adb file descriptor; the call fails if it is stdio.
+        output=$(/system/bin/timeout 10 cmd activity start-foreground-service --user 0 -n "$PKG/.CoverService" 2>&1) ||
+            log "Foreground service start failed ($?), retrying after grace: $output"
+        last_hb=
+        missed=0
+        polls_since_start=0
     fi
     # Do not let an orphaned sleep retain the singleton lock during replacement.
     sleep "$POLL" 9>&- &
