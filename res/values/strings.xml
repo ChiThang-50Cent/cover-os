@@ -7,6 +7,25 @@
     <string name="closed_fmt">Đã đóng %d app</string>
     <string name="nothing_to_close">Không có app nào</string>
     <string name="close_failed">Lỗi (root?)</string>
+    <string name="cancel">Hủy</string>
+    <string name="sc_lock">Khóa màn</string>
+    <string name="sc_torch">Đèn pin</string>
+    <string name="sc_wifi">Wi-Fi</string>
+    <string name="sc_adb">ADB Wi-Fi</string>
+    <string name="sc_volume_down">Âm lượng −</string>
+    <string name="sc_volume_up">Âm lượng +</string>
+    <string name="sc_reboot">Khởi động lại</string>
+    <string name="sc_power_off">Tắt nguồn</string>
+    <string name="sc_on_fmt">%s: Bật</string>
+    <string name="sc_off_fmt">%s: Tắt</string>
+    <string name="sc_volume_fmt">Âm lượng %d%%</string>
+    <string name="sc_turn_on">Bật</string>
+    <string name="sc_turn_off">Tắt</string>
+    <string name="sc_wifi_off_confirm">Tắt Wi-Fi?\nCác kết nối qua Wi-Fi sẽ bị ngắt.</string>
+    <string name="sc_adb_on_confirm">Bật ADB qua Wi-Fi (cổng 5555)?\nCác phiên ADB hiện tại sẽ bị ngắt.</string>
+    <string name="sc_adb_off_confirm">Tắt ADB qua Wi-Fi?\nCác phiên ADB hiện tại sẽ bị ngắt.</string>
+    <string name="sc_reboot_confirm">Khởi động lại máy?</string>
+    <string name="sc_power_off_confirm">Tắt nguồn?\nMuốn bật lại phải giữ nút sườn.</string>
     <string name="notif_title">Cover Launcher đang chạy</string>
     <string name="notif_text">Vuốt từ mép trái/phải vào: Quay lại · Vuốt từ mép dưới lên: Màn hình chính</string>
 </resources>

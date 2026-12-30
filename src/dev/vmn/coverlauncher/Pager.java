@@ -15,18 +15,24 @@ final class Pager extends HorizontalScrollView {
     private int pageWidth;
     private int pageCount = 1;
     private int page;
+    private boolean snap; // pages were rebuilt: jump to the current one in the next layout, before it is drawn
     private boolean flung;
     private OnPageChange listener;
 
-    Pager(Context c) {
+    Pager(Context c, int firstPage) {
         super(c);
+        page = firstPage;
         setHorizontalScrollBarEnabled(false);
         setOverScrollMode(OVER_SCROLL_NEVER);
     }
 
+    /** Call after replacing the page views; stays on the current page. */
     void setPages(int width, int count) {
         pageWidth = width;
         pageCount = Math.max(1, count);
+        page = clamp(page);
+        snap = true;
+        requestLayout();
     }
 
     void setOnPageChange(OnPageChange l) {
@@ -37,10 +43,18 @@ final class Pager extends HorizontalScrollView {
         return page;
     }
 
-    void goTo(int p, boolean animate) {
-        int x = clamp(p) * pageWidth;
-        if (animate) smoothScrollTo(x, 0);
-        else scrollTo(x, 0);
+    void goTo(int p) {
+        // A stopped activity gets no layout, so a rebuild may still be pending when Home brings it back.
+        if (snap) setPage(clamp(p));
+        else smoothScrollTo(clamp(p) * pageWidth, 0);
+    }
+
+    @Override
+    protected void onLayout(boolean changed, int l, int t, int r, int b) {
+        super.onLayout(changed, l, t, r, b);
+        if (!snap) return;
+        snap = false;
+        scrollTo(page * pageWidth, 0);
     }
 
     @Override
@@ -64,11 +78,13 @@ final class Pager extends HorizontalScrollView {
     protected void onScrollChanged(int l, int t, int ol, int ot) {
         super.onScrollChanged(l, t, ol, ot);
         if (pageWidth == 0) return;
-        int p = clamp(Math.round((float) l / pageWidth));
-        if (p != page) {
-            page = p;
-            if (listener != null) listener.onPage(p);
-        }
+        setPage(clamp(Math.round((float) l / pageWidth)));
+    }
+
+    private void setPage(int p) {
+        if (p == page) return;
+        page = p;
+        if (listener != null) listener.onPage(p);
     }
 
     private void settle(int velocityX) {

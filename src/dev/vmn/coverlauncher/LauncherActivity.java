@@ -14,11 +14,13 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.BatteryManager;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -38,19 +40,26 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Paged app grid sized for the 512x260 cover display. Apps open on the display this launcher is on.
+ * Shortcuts, clock and paged app grid sized for the 512x260 cover display. The clock is home.
+ * Apps open on the display this launcher is on.
  * Long-press an icon to pin it; pinned apps come first.
  */
 public final class LauncherActivity extends Activity {
     private static final String PINS = "pins";
     // Sizes are dp; the cover display runs at 160 dpi so 1 dp = 1 px there.
     private static final int HEADER_DP = 28;
-    private static final int EDGE_DP = 20; // matches the gesture strips in EdgeGestures
-    private static final int BOTTOM_DP = 16; // matches the home-gesture strip in EdgeGestures
+    static final int EDGE_DP = 20; // matches the gesture strips in EdgeGestures
+    static final int BOTTOM_DP = 16; // matches the home-gesture strip in EdgeGestures
     private static final int MIN_CELL_W_DP = 120;
     private static final int MIN_CELL_H_DP = 100;
     private static final int ICON_DP = 72;
-    private static final int PINNED_COLOR = 0xFFFFC107;
+    static final int ACTIVE_COLOR = 0xFFFFC107; // pinned apps and switched-on shortcuts
+    private static final int BUTTON_COLOR = 0x33FFFFFF;
+    private static final int DANGER_COLOR = 0xFFC62828;
+    // Page order: shortcuts, clock, then the app grid.
+    private static final int PAGE_SHORTCUTS = 0;
+    private static final int PAGE_CLOCK = 1;
+    private static final int PAGE_APPS = 2;
     private static final int DOT_ON = Color.WHITE;
     private static final int DOT_OFF = 0x55FFFFFF;
 
@@ -85,6 +94,10 @@ public final class LauncherActivity extends Activity {
     private TextView batteryText;
     private TextClock headerClock;
     private LinearLayout notifBox;
+    private ShortcutsPage shortcuts;
+    private LinearLayout confirmPanel;
+    private TextView confirmText;
+    private TextView confirmButton;
     private List<App> apps = new ArrayList<>();
     private int pageCount = 1;
 
@@ -125,13 +138,23 @@ public final class LauncherActivity extends Activity {
 
         root.addView(header, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(HEADER_DP)));
 
-        pager = new Pager(this);
-        pager.setOnPageChange(this::updateDots);
+        shortcuts = new ShortcutsPage(this);
+        pager = new Pager(this, PAGE_CLOCK);
+        pager.setOnPageChange(p -> {
+            updateDots(p);
+            if (p == PAGE_SHORTCUTS) shortcuts.refresh();
+        });
         strip = new LinearLayout(this);
         pager.addView(strip, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(pager, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        setContentView(root);
+
+        confirmPanel = buildConfirm();
+        FrameLayout screen = new FrameLayout(this);
+        screen.addView(root);
+        screen.addView(confirmPanel);
+        setContentView(screen);
+        render(); // the clock must not wait for the app list
 
         IntentFilter pkgs = new IntentFilter();
         pkgs.addAction(Intent.ACTION_PACKAGE_ADDED);
@@ -150,10 +173,13 @@ public final class LauncherActivity extends Activity {
         if (sticky != null) showBattery(sticky);
         NotifService.setListener(this::showNotifs);
         showNotifs();
+        shortcuts.onStart();
     }
 
     @Override
     protected void onStop() {
+        cancelConfirm();
+        shortcuts.onStop();
         NotifService.setListener(null);
         unregisterReceiver(batteryReceiver);
         super.onStop();
@@ -169,16 +195,18 @@ public final class LauncherActivity extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        pager.goTo(0, true);
+        cancelConfirm();
+        pager.goTo(PAGE_CLOCK);
     }
 
     @Override
     public void onBackPressed() {
-        // This is the home screen: Back only rewinds to the first page, it never leaves.
-        if (pager.page() > 0) pager.goTo(0, true);
+        // This is the home screen: Back only returns to the clock, it never leaves.
+        if (confirmPanel.getVisibility() == View.VISIBLE) cancelConfirm();
+        else pager.goTo(PAGE_CLOCK);
     }
 
-    private int dp(int v) {
+    int dp(int v) {
         return Math.round(v * density);
     }
 
@@ -226,19 +254,16 @@ public final class LauncherActivity extends Activity {
         int rows = Math.max(1, h / dp(MIN_CELL_H_DP));
         int perPage = cols * rows;
         int appPages = Math.max(1, (apps.size() + perPage - 1) / perPage);
-        pageCount = 1 + appPages; // page 0 is the clock
-        int keep = Math.min(pager.page(), pageCount - 1);
+        pageCount = PAGE_APPS + appPages;
 
         strip.removeAllViews();
+        strip.addView(shortcuts, new LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.MATCH_PARENT));
         strip.addView(buildClockPage(), new LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.MATCH_PARENT));
         for (int p = 0; p < appPages; p++) {
             strip.addView(buildPage(p, cols, rows), new LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.MATCH_PARENT));
         }
         pager.setPages(w, pageCount);
-        pager.post(() -> {
-            pager.goTo(keep, false);
-            updateDots(keep);
-        });
+        updateDots(pager.page());
     }
 
     private View buildPage(int p, int cols, int rows) {
@@ -297,22 +322,83 @@ public final class LauncherActivity extends Activity {
 
     /** Force-stops every app running on this display (the launcher itself and system UI stay). */
     private View buildCloseAll() {
-        TextView b = new TextView(this);
+        TextView b = button(16, BUTTON_COLOR);
         b.setText(R.string.close_all);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-        b.setTextColor(Color.WHITE);
-        b.setGravity(Gravity.CENTER);
         b.setPadding(dp(14), dp(9), dp(14), dp(9));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0x33FFFFFF);
-        bg.setCornerRadius(dp(20));
-        b.setBackground(bg);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(10);
         b.setLayoutParams(lp);
         b.setOnClickListener(v -> closeAll(b));
         return b;
+    }
+
+    private TextView button(int sizeDp, int color) {
+        TextView b = new TextView(this);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_DIP, sizeDp);
+        b.setTextColor(Color.WHITE);
+        b.setGravity(Gravity.CENTER);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(color);
+        bg.setCornerRadius(dp(20));
+        b.setBackground(bg);
+        return b;
+    }
+
+    /**
+     * Opaque panel over the whole activity, lined up with the shortcut rows: Cancel covers the right half of
+     * the bottom row, so a double tap on Reboot or Power off cancels. Kept invisible rather than gone, so it
+     * is already laid out and catches the second tap at once.
+     */
+    private LinearLayout buildConfirm() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackgroundColor(Color.BLACK);
+        panel.setPadding(dp(EDGE_DP), dp(HEADER_DP), dp(EDGE_DP), dp(BOTTOM_DP));
+        panel.setClickable(true); // swallows every touch outside the buttons
+        panel.setVisibility(View.INVISIBLE);
+
+        confirmText = new TextView(this);
+        confirmText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
+        confirmText.setTextColor(Color.WHITE);
+        confirmText.setGravity(Gravity.CENTER);
+        panel.addView(confirmText, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        LinearLayout row = new LinearLayout(this);
+        confirmButton = button(20, BUTTON_COLOR);
+        TextView cancel = button(20, BUTTON_COLOR);
+        cancel.setText(R.string.cancel);
+        cancel.setOnClickListener(v -> cancelConfirm());
+        for (TextView b : new TextView[] {confirmButton, cancel}) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+            lp.setMargins(dp(4), dp(4), dp(4), dp(4));
+            row.addView(b, lp);
+        }
+        panel.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        return panel;
+    }
+
+    /** Asks before running {@code action}; Back, Home and leaving the screen all cancel. */
+    void confirm(int message, int button, boolean danger, Runnable action) {
+        confirmText.setText(message);
+        confirmButton.setText(button);
+        ((GradientDrawable) confirmButton.getBackground()).setColor(danger ? DANGER_COLOR : BUTTON_COLOR);
+        confirmButton.setOnClickListener(v -> {
+            cancelConfirm();
+            action.run();
+        });
+        confirmPanel.setVisibility(View.VISIBLE);
+
+        // A finger already down on the pager would keep driving it underneath the panel.
+        pager.cancelPendingInputEvents();
+        long now = SystemClock.uptimeMillis();
+        MotionEvent cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0, 0, 0);
+        pager.dispatchTouchEvent(cancel);
+        cancel.recycle();
+    }
+
+    private void cancelConfirm() {
+        confirmPanel.setVisibility(View.INVISIBLE);
     }
 
     private void closeAll(TextView b) {
@@ -379,7 +465,7 @@ public final class LauncherActivity extends Activity {
         return row;
     }
 
-    private TextView oneLine(CharSequence s, int sizeDp, int color) {
+    TextView oneLine(CharSequence s, int sizeDp, int color) {
         TextView t = new TextView(this);
         t.setText(s);
         t.setTextSize(TypedValue.COMPLEX_UNIT_DIP, sizeDp);
@@ -389,26 +475,23 @@ public final class LauncherActivity extends Activity {
         return t;
     }
 
-    private View buildCell(App a) {
+    /** Icon over label; apps and shortcuts share it so both grids look the same. */
+    View newCell(ImageView icon, TextView label) {
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.VERTICAL);
         cell.setGravity(Gravity.CENTER);
         cell.setBackgroundResource(ripple);
-
-        ImageView icon = new ImageView(this);
-        icon.setImageDrawable(a.icon);
         cell.addView(icon, new LinearLayout.LayoutParams(dp(ICON_DP), dp(ICON_DP)));
-
-        TextView label = new TextView(this);
-        label.setText(a.label);
-        label.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
-        label.setTextColor(a.pinned ? PINNED_COLOR : Color.WHITE);
-        label.setSingleLine(true);
-        label.setEllipsize(android.text.TextUtils.TruncateAt.END);
         label.setGravity(Gravity.CENTER);
         cell.addView(label, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
+        return cell;
+    }
 
+    private View buildCell(App a) {
+        ImageView icon = new ImageView(this);
+        icon.setImageDrawable(a.icon);
+        View cell = newCell(icon, oneLine(a.label, 15, a.pinned ? ACTIVE_COLOR : Color.WHITE));
         cell.setOnClickListener(v -> launch(a));
         cell.setOnLongClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
@@ -420,8 +503,7 @@ public final class LauncherActivity extends Activity {
 
     private void updateDots(int current) {
         dots.removeAllViews();
-        headerClock.setVisibility(current == 0 ? View.INVISIBLE : View.VISIBLE); // the clock page has its own
-        if (pageCount < 2) return;
+        headerClock.setVisibility(current == PAGE_CLOCK ? View.INVISIBLE : View.VISIBLE); // that page has its own
         for (int i = 0; i < pageCount; i++) {
             TextView d = new TextView(this);
             d.setText("●");
