@@ -1,0 +1,58 @@
+  mCommittedState=Optional[DeviceState{identifier=0, name='CLOSED', app_accessible=false, cancel_when_requester_not_on_top=false}]
+    KeyguardServiceDelegate
+      showing=false
+      occluded=false
+      secure=false
+      dreaming=false
+      systemIsReady=true
+      deviceHasKeyguard=true
+      enabled=true
+      currentUser=0
+      bootCompleted=true
+      screenState=SCREEN_STATE_OFF
+      interactiveState=INTERACTIVE_STATE_AWAKE
+ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)
+Display #1 (activities from top to bottom):
+  * Task{ed63b2f #706 type=standard A=10050:com.android.systemui U=0 visible=true visibleRequested=true mode=fullscreen translucent=true sz=1}
+    mLastPausedActivity: ActivityRecord{6d22810 u0 com.android.systemui/.usb.UsbDebuggingActivity t706}
+    topResumedActivity=ActivityRecord{6d22810 u0 com.android.systemui/.usb.UsbDebuggingActivity t706}
+    * Hist  #0: ActivityRecord{6d22810 u0 com.android.systemui/.usb.UsbDebuggingActivity t706}
+  * Task{da18c0b #705 type=standard A=10308:dev.vmn.coverlauncher U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=1}
+    mLastPausedActivity: ActivityRecord{6b4ffda u0 dev.vmn.coverlauncher/.LauncherActivity t705}
+    * Hist  #0: ActivityRecord{6b4ffda u0 dev.vmn.coverlauncher/.LauncherActivity t705}
+  * Task{6d26826 #6 type=home U=0 visible=false visibleRequested=false mode=fullscreen translucent=true sz=1}
+    * Task{8d35380 #7 type=home A=10050:com.android.systemui U=0 rootTaskId=6 visible=false visibleRequested=false mode=fullscreen translucent=true sz=1}
+      mLastPausedActivity: ActivityRecord{cfe1803 u0 com.android.systemui/.subscreen.SubHomeActivity t7}
+      * Hist  #0: ActivityRecord{cfe1803 u0 com.android.systemui/.subscreen.SubHomeActivity t7}
+  Resumed activities in task display areas (from top to bottom):
+    Resumed: ActivityRecord{6d22810 u0 com.android.systemui/.usb.UsbDebuggingActivity t706}
+Display #0 (activities from top to bottom):
+  * Task{66c6b5d #697 type=standard A=10318:com.example.notes U=0 visible=true visibleRequested=false mode=fullscreen translucent=false sz=1}
+    mLastPausedActivity: ActivityRecord{168d00c u0 com.example.notes/.app.main.MainActivity t697}
+    * Hist  #0: ActivityRecord{168d00c u0 com.example.notes/.app.main.MainActivity t697}
+  * Task{342651 #1 type=home U=0 visible=false visibleRequested=false mode=fullscreen translucent=true sz=1}
+    * Task{b9080df #671 type=home I=com.sec.android.app.launcher/.activities.LauncherActivity U=0 rootTaskId=1 visible=false visibleRequested=false mode=fullscreen translucent=true sz=1}
+      mLastPausedActivity: ActivityRecord{dcaca0b u0 com.sec.android.app.launcher/.activities.LauncherActivity t671}
+      * Hist  #0: ActivityRecord{dcaca0b u0 com.sec.android.app.launcher/.activities.LauncherActivity t671}
+  * Task{11e0860 #676 type=recents I=com.sec.android.app.launcher/com.android.quickstep.RecentsActivity U=0 visible=false visibleRequested=false mode=fullscreen translucent=true sz=1}
+    mLastPausedActivity: ActivityRecord{c611463 u0 com.sec.android.app.launcher/com.android.quickstep.RecentsActivity t676}
+    * Hist  #0: ActivityRecord{c611463 u0 com.sec.android.app.launcher/com.android.quickstep.RecentsActivity t676}
+  * Task{a16c1c3 #2 type=undefined U=0 visible=false visibleRequested=false mode=fullscreen translucent=true sz=2}
+    * Task{83d16e9 #4 type=undefined U=0 rootTaskId=2 visible=false visibleRequested=false mode=multi-window stage=side/bottom translucent=true sz=0}
+    * Task{d4af158 #3 type=undefined U=0 rootTaskId=2 visible=false visibleRequested=false mode=multi-window stage=main/top translucent=true sz=0}
+  Resumed activities in task display areas (from top to bottom):
+    Resumed: ActivityRecord{168d00c u0 com.example.notes/.app.main.MainActivity t697}
+  ResumedActivity: ActivityRecord{6d22810 u0 com.android.systemui/.usb.UsbDebuggingActivity t706}
+  mFocusedApp=ActivityRecord{6d22810 u0 com.android.systemui/.usb.UsbDebuggingActivity t706}
+      * Task{ed63b2f #706 type=standard A=10050:com.android.systemui U=0 visible=true visibleRequested=true mode=fullscreen translucent=true sz=1}
+      * Task{da18c0b #705 type=standard A=10308:dev.vmn.coverlauncher U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=1}
+      * Task{6d26826 #6 type=home U=0 visible=false visibleRequested=false mode=fullscreen translucent=true sz=1}
+        * Task{8d35380 #7 type=home A=10050:com.android.systemui U=0 rootTaskId=6 visible=false visibleRequested=false mode=fullscreen translucent=true sz=1}
+  mFocusedApp=null
+      * Task{66c6b5d #697 type=standard A=10318:com.example.notes U=0 visible=true visibleRequested=false mode=fullscreen translucent=false sz=1}
+      * Task{342651 #1 type=home U=0 visible=false visibleRequested=false mode=fullscreen translucent=true sz=1}
+        * Task{b9080df #671 type=home I=com.sec.android.app.launcher/.activities.LauncherActivity U=0 rootTaskId=1 visible=false visibleRequested=false mode=fullscreen translucent=true sz=1}
+      * Task{11e0860 #676 type=recents I=com.sec.android.app.launcher/com.android.quickstep.RecentsActivity U=0 visible=false visibleRequested=false mode=fullscreen translucent=true sz=1}
+      * Task{a16c1c3 #2 type=undefined U=0 visible=false visibleRequested=false mode=fullscreen translucent=true sz=2}
+        * Task{83d16e9 #4 type=undefined U=0 rootTaskId=2 visible=false visibleRequested=false mode=multi-window stage=side/bottom translucent=true sz=0}
+        * Task{d4af158 #3 type=undefined U=0 rootTaskId=2 visible=false visibleRequested=false mode=multi-window stage=main/top translucent=true sz=0}

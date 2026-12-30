@@ -15,9 +15,6 @@ import java.util.regex.Pattern;
 /** Starting and stopping activities on a specific display, and finding the cover display. */
 final class Launch {
     private static final String TAG = "CoverLauncher";
-    private static final Pattern DISPLAY = Pattern.compile(
-            "^\\s*mBaseDisplayInfo=DisplayInfo\\{[^\\n]*?displayId (\\d+),[^\\n]*? real (\\d+) x (\\d+),[^\\n]*? type INTERNAL,",
-            Pattern.MULTILINE);
     private static final Pattern ACTIVITY_PKG = Pattern.compile("ActivityRecord\\{[0-9a-f]+ u\\d+ ([A-Za-z0-9._]+)/");
     private static final int FALLBACK_COVER_ID = 1;
 
@@ -25,24 +22,11 @@ final class Launch {
 
     private Launch() {}
 
-    /**
-     * Id of the cover display: the smallest non-default internal display. The system dump includes
-     * hidden displays; virtual displays (for example scrcpy) must never be selected or cached.
-     * Blocking on first call; call off the main thread.
-     */
+    /** Id of the cover display. Blocking on first call; call off the main thread. */
     static int coverId() {
         if (coverId >= 0) return coverId;
         try {
-            Matcher m = DISPLAY.matcher(Root.run("dumpsys display"));
-            long bestArea = Long.MAX_VALUE;
-            while (m.find()) {
-                int id = Integer.parseInt(m.group(1));
-                long area = Long.parseLong(m.group(2)) * Long.parseLong(m.group(3));
-                if (id != 0 && area < bestArea) {
-                    bestArea = area;
-                    coverId = id;
-                }
-            }
+            coverId = Snapshot.coverDisplay(Root.run("dumpsys display"));
         } catch (IOException e) {
             Log.e(TAG, "cannot query displays", e);
         }

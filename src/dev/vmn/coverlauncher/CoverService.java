@@ -11,6 +11,7 @@ import android.hardware.display.DisplayManager;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.AtomicFile;
 import android.util.Log;
@@ -23,8 +24,6 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Keeps the cover display usable: draws the edge-gesture strips, injects Back/Home through root,
@@ -35,29 +34,19 @@ public final class CoverService extends Service implements DisplayManager.Displa
 
     private static final String TAG = "CoverLauncher";
     private static final String CHANNEL = "cover";
-    private static final String STOCK_HOME = "com.android.systemui.subscreen.SubHomeActivity";
-    private static final Pattern EVENT_COMPONENT = Pattern.compile("\\[-?\\d+,([^,\\]]+),"); // [token,component,reason]
-    private static final Pattern COMPONENT_IN_EVENT = Pattern.compile("[A-Za-z0-9._]+/([.A-Za-z0-9._$]+)"); // pkg/Class
-    private static final Pattern TOP_STOCK_HOME = Pattern.compile(
-            "topResumedActivity=ActivityRecord\\{[^\\n]*com\\.android\\.systemui/(?:\\.subscreen\\.SubHomeActivity|"
-                    + "com\\.android\\.systemui\\.subscreen\\.SubHomeActivity) ");
     private static final long MIN_RELAUNCH_MS = 1500; // stops a crash-looping launcher from spinning
     private static final long UNLOCK_DELAY_MS = 800; // let the wake/fold transition finish before checking
     private static final long HEALTH_INTERVAL_MS = 5000;
-    private static final String STATE_SNAPSHOT =
-            "dumpsys device_state; dumpsys power; dumpsys window policy; dumpsys activity activities";
-    private static final Pattern KEYGUARD_SHOWING = Pattern.compile("(?m)^ *showing=true *$");
-    private static final Pattern KEYGUARD_SWIPE_ONLY = Pattern.compile("(?m)^ *secure=false *$");
 
     private HandlerThread thread;
     private Handler worker;
     private Handler main;
     private DisplayManager dm;
+    private PowerManager power;
     private EdgeGestures gestures;
     private volatile boolean running = true;
     private volatile Process watcher;
     private long lastLaunch;
-    private final AtomicBoolean callBusy = new AtomicBoolean();
     private final Runnable unlockTask = this::reconcileSafely;
     private final AtomicBoolean healthBusy = new AtomicBoolean();
     private final Runnable healthTask = this::checkHealth;
@@ -83,6 +72,7 @@ public final class CoverService extends Service implements DisplayManager.Displa
         worker = new Handler(thread.getLooper());
         main = new Handler(getMainLooper());
         dm = getSystemService(DisplayManager.class);
+        power = getSystemService(PowerManager.class);
         dm.registerDisplayListener(this, worker);
 
         main.post(this::attachGestures);
@@ -126,7 +116,7 @@ public final class CoverService extends Service implements DisplayManager.Displa
 
     @Override
     public void onDisplayRemoved(int id) {
-        main.post(this::detachGestures);
+        if (id == Launch.cachedCoverId()) main.post(this::detachGestures);
     }
 
     /**
@@ -147,19 +137,11 @@ public final class CoverService extends Service implements DisplayManager.Displa
                 try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
                     for (String line; running && (line = r.readLine()) != null; ) {
                         if (line.contains("wm_on_top_resumed_gained_called")) {
-                            Matcher c = EVENT_COMPONENT.matcher(line);
-                            if (c.find() && (c.group(1).equals(STOCK_HOME)
-                                    || c.group(1).equals(UsbDebugging.CLASS))) worker.post(this::reconcileSafely);
-                        } else if (line.contains("wm_create_activity") || line.contains("wm_new_intent")) {
-                            Matcher c = COMPONENT_IN_EVENT.matcher(line);
-                            if (c.find()) {
-                                String cls = c.group(1);
-                                if (cls.equals(UsbDebugging.CLASS) || cls.equals(".usb.UsbDebuggingActivity")) {
-                                    worker.postDelayed(this::reconcileSafely, 200);
-                                } else if (CallAssist.CALL_ACTIVITY.matcher(cls).find()) {
-                                    pullCall(cls);
-                                }
+                            if (line.contains(Snapshot.STOCK_HOME) || line.contains(Snapshot.USB_DIALOG)) {
+                                worker.post(this::reconcileSafely);
                             }
+                        } else if (line.contains("wm_create_activity") || line.contains("wm_new_intent")) {
+                            if (line.contains(Snapshot.USB_DIALOG)) worker.postDelayed(this::reconcileSafely, 200);
                         } else {
                             worker.removeCallbacks(unlockTask);
                             worker.postDelayed(unlockTask, UNLOCK_DELAY_MS);
@@ -178,30 +160,17 @@ public final class CoverService extends Service implements DisplayManager.Displa
         }
     }
 
-    /** Own thread: switching camera waits on the call UI for several seconds and must not delay Back/Home. */
-    private void pullCall(String cls) {
-        Log.i(TAG, "call-like activity event: " + cls + " busy=" + callBusy.get());
-        if (!callBusy.compareAndSet(false, true)) return;
-        new Thread(() -> {
-            try {
-                CallAssist.pullToCover(cls, Launch.coverId());
-            } catch (IOException e) {
-                Log.e(TAG, "call assist failed", e);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            } finally {
-                callBusy.set(false);
-            }
-        }, "call-assist").start();
-    }
-
-    /** Only a responsive main loop, worker, root shell and event watcher publish health. */
+    /**
+     * Only a responsive main loop, worker, root shell and event watcher publish health.
+     * Screen off: nothing to repair until an event, so just prove the root shell answers.
+     */
     private void checkHealth() {
         if (!running) return;
         if (healthBusy.compareAndSet(false, true)) {
             worker.post(() -> {
                 try {
-                    reconcile();
+                    if (power.isInteractive()) reconcile();
+                    else Root.run("true");
                     Process p = watcher;
                     if (p != null && p.isAlive()) writeHeartbeat();
                 } catch (IOException e) {
@@ -235,32 +204,22 @@ public final class CoverService extends Service implements DisplayManager.Displa
 
     /** Reconcile existing state too, so restart or a missed log event cannot strand a dialog. */
     private void reconcile() throws IOException {
-        String state = Root.run(STATE_SNAPSHOT);
-        if (!state.contains("mCommittedState=") || !state.contains("ACTIVITY MANAGER ACTIVITIES")) {
-            throw new IOException("incomplete cover state dump");
-        }
+        Snapshot state = new Snapshot(Root.run(Snapshot.COMMAND));
+        if (!state.isComplete()) throw new IOException("incomplete cover state dump");
         // Samsung's cover keyguard must be checked through its actual window policy.
         // Only dismiss a swipe lock while folded and awake; never a PIN/pattern.
-        if (UsbDebugging.isFolded(state) && state.contains("mWakefulness=Awake")
-                && KEYGUARD_SHOWING.matcher(state).find()
-                && KEYGUARD_SWIPE_ONLY.matcher(state).find()) {
+        if (state.isFolded() && power.isInteractive() && state.isSwipeKeyguardShowing()) {
             Root.run("wm dismiss-keyguard");
             Log.i(TAG, "dismissed cover keyguard");
         }
         int coverId = Launch.coverId();
-        if (UsbDebugging.route(state, coverId)) return;
-        int start = state.indexOf("Display #" + coverId + " ");
-        if (start < 0) return;
-        int end = state.indexOf("\nDisplay #", start + 1);
-        Matcher home = TOP_STOCK_HOME.matcher(state);
-        home.region(start, end < 0 ? state.length() : end);
-        if (home.find()) launchLauncher(coverId);
+        if (!UsbDebugging.route(state, coverId) && state.isStockHomeOnTop(coverId)) launchLauncher(coverId);
     }
 
     private void showLauncher() {
         try {
             int coverId = Launch.coverId();
-            String state = Root.run("dumpsys device_state; dumpsys activity activities");
+            Snapshot state = new Snapshot(Root.run(Snapshot.COMMAND));
             if (!UsbDebugging.route(state, coverId)) launchLauncher(coverId);
         } catch (IOException e) {
             Log.e(TAG, "showLauncher failed", e);
